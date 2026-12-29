@@ -1,0 +1,102 @@
+name: Build AI Tutor for Non Board Classes v5.0 Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Unzip Project & Detect App Directory
+        shell: bash
+        run: |
+          if [ ! -f "pubspec.yaml" ] && [ ! -f "pseb_class6_punjabi_ai_tutor/pubspec.yaml" ]; then
+            for z in *.zip; do
+              if [ -f "$z" ]; then
+                echo "Unzipping $z ..."
+                unzip -o "$z"
+              fi
+            done
+          fi
+
+          if [ -f "pseb_class6_punjabi_ai_tutor/pubspec.yaml" ]; then
+            echo "APP_DIR=pseb_class6_punjabi_ai_tutor" >> $GITHUB_ENV
+          elif [ -f "pubspec.yaml" ]; then
+            echo "APP_DIR=." >> $GITHUB_ENV
+          else
+            echo "Error: pubspec.yaml ਜਾਂ ZIP ਫਾਈਲ ਨਹੀਂ ਮਿਲੀ!"
+            exit 1
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Natural Punjabi Neural Audio (Class 6 + 7 + 9 + 11 Offline MP3 Pack)
+        working-directory: ${{ env.APP_DIR }}
+        continue-on-error: true
+        run: |
+          python3 -m venv /tmp/tts-env
+          /tmp/tts-env/bin/pip install --upgrade edge-tts
+          /tmp/tts-env/bin/python scripts/generate_natural_punjabi_audio.py
+
+      - name: Initialize Android Project, Inject App Logo & Native Gurmukhi PDF Engine
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          if [ -f "android/app/src/main/AndroidManifest.xml" ]; then
+            cp android/app/src/main/AndroidManifest.xml /tmp/custom_manifest.xml
+          fi
+
+          flutter create --platforms=android --org com.pseb.tutor6 --project-name pseb_class6_punjabi_ai_tutor .
+
+          if [ -f "/tmp/custom_manifest.xml" ]; then
+            cp /tmp/custom_manifest.xml android/app/src/main/AndroidManifest.xml
+          fi
+
+          mkdir -p assets/audio assets/images
+
+          # Inject custom AI Tutor launcher icons into all Android mipmap folders
+          if [ -d "android_custom/res" ]; then
+            rm -rf android/app/src/main/res/mipmap-anydpi*
+            cp -r android_custom/res/* android/app/src/main/res/
+            echo "Injected custom AI Tutor App Launcher Icons!"
+          fi
+
+          # Inject custom MainActivity.kt (Native WebView -> Android PrintManager PDF Engine)
+          MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
+          if [ -n "$MAIN_KT" ] && [ -f "android_custom/MainActivity_body.kt" ]; then
+            PKG_LINE=$(head -n 1 "$MAIN_KT")
+            echo "$PKG_LINE" > "$MAIN_KT"
+            echo "" >> "$MAIN_KT"
+            cat android_custom/MainActivity_body.kt >> "$MAIN_KT"
+            echo "Injected Native Gurmukhi PDF Print Engine into $MAIN_KT"
+          fi
+
+      - name: Get Flutter Dependencies
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter build apk --release
+
+      - name: Upload Downloadable Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Tutor-Non-Board-Classes-v5-APK
+          path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
